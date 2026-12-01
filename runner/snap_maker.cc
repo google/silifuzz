@@ -16,10 +16,15 @@
 
 #include <sys/user.h>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/functional/bind_front.h"
 #include "absl/log/log.h"
@@ -36,6 +41,7 @@
 #include "./common/snapshot.h"
 #include "./common/snapshot_enums.h"
 #include "./common/snapshot_printer.h"
+#include "./instruction/static_insn_filter.h"
 #include "./player/trace_options.h"
 #include "./runner/disassembling_snap_tracer.h"
 #include "./runner/driver/runner_driver.h"
@@ -56,12 +62,146 @@ using snapshot_types::PlaybackOutcome;
 using snapshot_types::SigCause;
 using snapshot_types::SigNum;
 
+namespace {
+
+// Runs StaticInstructionFilter over all executable bytes of `snapshot` before
+// native execution.
+absl::Status CheckSnapshotStaticFilter(
+    const Snapshot& snapshot,
+    const InstructionFilterConfig<X86_64>& filter_config) {
+  if (snapshot.architecture_id() != ArchitectureId::kX86_64) {
+    // AArch64 executable mappings are padded with trap (UDF) instructions that
+    // StaticInstructionFilter<AArch64> rejects, so AArch64 snapshots are
+    // filtered via InstructionsToSnapshot() and DisassemblingSnapTracer.
+    return absl::OkStatus();
+  }
+  // Collect and coalesce adjacent executable mappings (even across distinct
+  // permission sets such as XR + RWX) in ascending address order.
+  struct ExecInterval {
+    Snapshot::Address start;
+    Snapshot::Address limit;
+  };
+  std::vector<ExecInterval> exec_intervals;
+  snapshot.mapped_memory_map().Iterate(
+      [&exec_intervals](Snapshot::Address start, Snapshot::Address limit,
+                        MemoryPerms perms) {
+        if (!perms.Has(MemoryPerms::kExecutable)) {
+          return;
+        }
+        if (!exec_intervals.empty() && exec_intervals.back().limit == start) {
+          exec_intervals.back().limit = limit;
+        } else {
+          exec_intervals.push_back({start, limit});
+        }
+      });
+
+  // Stream each coalesced executable interval using bounded stack memory
+  // without materializing sparse unwritten gaps. Retaining the trailing
+  // `kOverlap` bytes across segments guarantees that any x86-64 instruction
+  // (up to X86_64::kMaxInstructionLength bytes) straddling chunk or zero-gap
+  // boundaries is scanned contiguously.
+  constexpr size_t kOverlap = X86_64::kMaxInstructionLength - 1;
+  static constexpr std::array<char, X86_64::kMaxInstructionLength> kZeros = {};
+  struct ExecSlice {
+    Snapshot::Address start;
+    absl::string_view data;
+  };
+
+  for (const ExecInterval& interval : exec_intervals) {
+    std::vector<ExecSlice> slices;
+    for (const Snapshot::MemoryBytes& bytes : snapshot.memory_bytes()) {
+      const Snapshot::Address overlap_start =
+          std::max(interval.start, bytes.start_address());
+      const Snapshot::Address overlap_limit =
+          std::min(interval.limit, bytes.limit_address());
+      if (overlap_start < overlap_limit) {
+        slices.push_back(
+            {overlap_start, absl::string_view(bytes.byte_values())
+                                .substr(overlap_start - bytes.start_address(),
+                                        overlap_limit - overlap_start)});
+      }
+    }
+    std::sort(slices.begin(), slices.end(),
+              [](const ExecSlice& a, const ExecSlice& b) {
+                return a.start < b.start;
+              });
+
+    std::array<char, kOverlap> tail;
+    size_t tail_len = 0;
+    auto scan_segment = [&](absl::string_view segment) -> bool {
+      if (segment.empty()) {
+        return true;
+      }
+      if (tail_len > 0) {
+        std::array<char, 2 * kOverlap> boundary;
+        const size_t head_len = std::min(segment.size(), kOverlap);
+        std::memcpy(boundary.data(), tail.data(), tail_len);
+        std::memcpy(boundary.data() + tail_len, segment.data(), head_len);
+        if (!StaticInstructionFilter<X86_64>(
+                absl::string_view(boundary.data(), tail_len + head_len),
+                filter_config)) {
+          return false;
+        }
+      }
+      // If `tail_len > 0` and `segment.size() <= kOverlap`, the entire segment
+      // was already scanned as part of `boundary` above.
+      if (tail_len == 0 || segment.size() > kOverlap) {
+        if (!StaticInstructionFilter<X86_64>(segment, filter_config)) {
+          return false;
+        }
+      }
+      if (segment.size() >= kOverlap) {
+        std::memcpy(tail.data(), segment.data() + segment.size() - kOverlap,
+                    kOverlap);
+        tail_len = kOverlap;
+      } else {
+        const size_t keep = std::min(tail_len, kOverlap - segment.size());
+        if (keep > 0 && keep < tail_len) {
+          std::memmove(tail.data(), tail.data() + (tail_len - keep), keep);
+        }
+        std::memcpy(tail.data() + keep, segment.data(), segment.size());
+        tail_len = keep + segment.size();
+      }
+      return true;
+    };
+
+    auto scan_zeros = [&](Snapshot::ByteSize gap) -> bool {
+      const size_t zeros_len =
+          static_cast<size_t>(std::min<Snapshot::ByteSize>(gap, kZeros.size()));
+      return scan_segment(absl::string_view(kZeros.data(), zeros_len));
+    };
+
+    Snapshot::Address cursor = interval.start;
+    for (const ExecSlice& slice : slices) {
+      DCHECK_GE(slice.start, cursor);
+      if (slice.start > cursor && !scan_zeros(slice.start - cursor)) {
+        return absl::InvalidArgumentError(
+            "Snapshot contains problematic instructions.");
+      }
+      if (!scan_segment(slice.data)) {
+        return absl::InvalidArgumentError(
+            "Snapshot contains problematic instructions.");
+      }
+      cursor = slice.start + slice.data.size();
+    }
+    if (cursor < interval.limit && !scan_zeros(interval.limit - cursor)) {
+      return absl::InvalidArgumentError(
+          "Snapshot contains problematic instructions.");
+    }
+  }
+  return absl::OkStatus();
+}
+
+}  // namespace
+
 SnapMaker::SnapMaker(const Options& opts) : opts_(opts) {
   CHECK_STATUS(opts_.Validate());
 }
 
 absl::StatusOr<Snapshot> SnapMaker::Make(const Snapshot& snapshot) {
   CHECK(!snapshot.expected_end_states().empty());
+  RETURN_IF_NOT_OK(
+      CheckSnapshotStaticFilter(snapshot, opts_.x86_instruction_filter));
   Snapshot copy = snapshot.Copy();
   snapshot_types::Address orig_endpoint_address;
   const Snapshot::EndState& es = copy.expected_end_states()[0];

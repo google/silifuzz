@@ -76,7 +76,9 @@ class SnapMaker {
     bool enforce_fuzzing_config = true;
 
     // Static instruction filter configuration applied to executable bytes on
-    // x86_64 before native execution in Make().
+    // x86_64 before native execution in Make(). Scanning is intentionally
+    // conservative and may reject benign unaligned byte sequences (see
+    // InstructionFilterConfig<X86_64>).
     InstructionFilterConfig<X86_64> x86_instruction_filter = {};
 
     absl::Status Validate() const {
@@ -111,7 +113,9 @@ class SnapMaker {
   // data mappings.
   //
   // Make() always creates exactly one undefined (i.e. endpoint-only) end state
-  // or returns an error.
+  // or returns an error. On x86_64, executable memory bytes are conservatively
+  // filtered with StaticInstructionFilter<X86_64>() before native execution
+  // (returning InvalidArgumentError if any banned encodings are found).
   //
   // One might want to apply both of these to the snapshot (re)made by Make():
   // RecordEndState() and Snapshot::NormalizeAll().

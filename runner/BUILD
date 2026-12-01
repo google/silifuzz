@@ -430,6 +430,8 @@ cc_test(
     deps = [
         ":snap_maker",
         ":snap_maker_test_util",
+        "@silifuzz//common:memory_mapping",
+        "@silifuzz//common:memory_perms",
         "@silifuzz//common:snapshot",
         "@silifuzz//common:snapshot_test_enum",
         "@silifuzz//player:trace_options",
@@ -440,6 +442,7 @@ cc_test(
         "@silifuzz//util/testing:status_matchers",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
         "@googletest//:gtest_main",
     ],
 )
