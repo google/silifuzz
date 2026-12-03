@@ -19,12 +19,17 @@
 #include <string>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "./orchestrator/corpus_util.h"
 #include "./orchestrator/execution_context.h"
 #include "./runner/driver/runner_driver.h"
 #include "./runner/driver/runner_options.h"
 
 namespace silifuzz {
+
+// Maximum fraction divisor of remaining run duration reserved for staggering
+// worker thread start and shutdown deadlines (1 / 10 = 10%).
+inline constexpr int kMaxStaggerDurationDivisor = 10;
 
 // Arguments for RunnerThread.
 struct RunnerThreadArgs {
@@ -66,6 +71,32 @@ class NextCorpusGenerator {
 };
 
 using CpuExecutionContext = ExecutionContext<RunnerDriver::RunResult>;
+
+// Computes the effective delay between starting (and stopping) consecutive
+// worker threads so the total stagger window `(num_threads - 1) * step` stays
+// within `desired_delay * (num_threads - 1)`, `max_stagger_window`, and
+// `remaining_duration / kMaxStaggerDurationDivisor` (when `remaining_duration`
+// is finite).
+//
+// Returns `absl::ZeroDuration()` if `num_threads <= 1` or any supplied cap is
+// non-positive.
+absl::Duration ComputeWorkerThreadStaggerStep(
+    int num_threads, absl::Duration desired_delay,
+    absl::Duration max_stagger_window, absl::Duration remaining_duration);
+
+// Computes the inward-staggered shutdown deadline for worker thread
+// `thread_idx` in `[0, num_threads)`. Threads shut down in startup order so no
+// thread outlives `deadline`: thread 0 stops earliest at
+// `deadline - (num_threads - 1) * stagger_step`, and thread `num_threads - 1`
+// stops last at `deadline`. Callers should pass a finite `stagger_step`
+// (passing `absl::InfiniteDuration()` with a finite `deadline` returns
+// `absl::InfinitePast()` for `thread_idx < num_threads - 1`).
+//
+// Requires `0 <= thread_idx < num_threads` (CHECK-failed otherwise).
+// Returns `deadline` unchanged if `num_threads == 1`, `stagger_step <= 0`, or
+// `deadline` is infinite.
+absl::Time WorkerThreadDeadline(absl::Time deadline, int num_threads,
+                                int thread_idx, absl::Duration stagger_step);
 
 // Worker thread main function.
 void RunnerThread(CpuExecutionContext* ctx, const RunnerThreadArgs& args);

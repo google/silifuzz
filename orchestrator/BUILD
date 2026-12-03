@@ -79,6 +79,7 @@ cc_test(
     srcs = ["silifuzz_orchestrator_test.cc"],
     deps = [
         ":silifuzz_orchestrator",
+        "@abseil-cpp//absl/time",
         "@googletest//:gtest_main",
     ],
 )

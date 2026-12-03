@@ -14,6 +14,8 @@
 
 #include "./orchestrator/silifuzz_orchestrator.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <random>
 #include <string>
 #include <utility>
@@ -63,6 +65,46 @@ int NextCorpusGenerator::operator()() {
   } else {
     return random_() % size_;
   }
+}
+
+absl::Duration ComputeWorkerThreadStaggerStep(
+    int num_threads, absl::Duration desired_delay,
+    absl::Duration max_stagger_window, absl::Duration remaining_duration) {
+  if (num_threads <= 1 || desired_delay <= absl::ZeroDuration() ||
+      max_stagger_window <= absl::ZeroDuration() ||
+      remaining_duration <= absl::ZeroDuration()) {
+    return absl::ZeroDuration();
+  }
+  const int64_t num_intervals = static_cast<int64_t>(num_threads) - 1;
+  absl::Duration step = desired_delay;
+  if (max_stagger_window != absl::InfiniteDuration()) {
+    step = std::min(step, max_stagger_window / num_intervals);
+  }
+  if (remaining_duration != absl::InfiniteDuration()) {
+    step = std::min(step,
+                    remaining_duration /
+                        (int64_t{kMaxStaggerDurationDivisor} * num_intervals));
+  }
+  return step;
+}
+
+absl::Time WorkerThreadDeadline(absl::Time deadline, int num_threads,
+                                int thread_idx, absl::Duration stagger_step) {
+  CHECK_GE(thread_idx, 0);
+  CHECK_LT(thread_idx, num_threads);
+  if (num_threads <= 1) {
+    return deadline;
+  }
+  if (deadline == absl::InfiniteFuture() || deadline == absl::InfinitePast() ||
+      stagger_step <= absl::ZeroDuration()) {
+    return deadline;
+  }
+  const int64_t remaining_threads =
+      static_cast<int64_t>(num_threads - 1) - thread_idx;
+  if (remaining_threads == 0) {
+    return deadline;
+  }
+  return deadline - stagger_step * remaining_threads;
 }
 
 // ==================================================================
