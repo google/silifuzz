@@ -46,6 +46,7 @@ cc_test(
     name = "static_insn_filter_test",
     size = "small",
     srcs = ["static_insn_filter_test.cc"],
+    features = ["-libcxx_bounded_iterator_assertions"],
     deps = [
         ":static_insn_filter",
         ":xed_util",

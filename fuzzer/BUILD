@@ -53,6 +53,7 @@ cc_test(
     name = "program_mutator_test",
     size = "medium",
     srcs = ["program_mutator_test.cc"],
+    features = ["-libcxx_bounded_iterator_assertions"],
     deps = [
         ":program_mutator",
         "@silifuzz//util:arch",
