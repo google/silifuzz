@@ -50,14 +50,8 @@ class ExecutionContext {
   // produced by any of the worker threads.
   ExecutionContext(absl::Time deadline, int num_threads,
                    const ResultCallback& result_cb)
-      : deadline_(deadline),
-        num_threads_(num_threads),
-        result_cb_(result_cb),
-        mu_(),
-        stop_execution_(false),
-        invocation_results_() {
-    invocation_results_.reserve(num_threads);
-  }
+      : ExecutionContext(deadline, num_threads, result_cb,
+                         kDefaultEventLoopPollInterval) {}
 
   // Not copyable or moveable -- not just a data holder.
   ExecutionContext(const ExecutionContext&) = delete;
@@ -72,25 +66,70 @@ class ExecutionContext {
   bool OfferRunResult(absl::StatusOr<RunResultT>&& result);
 
   // Returns true if the execution should stop.
-  bool ShouldStop() const { return stop_execution_ || absl::Now() > deadline_; }
+  bool ShouldStop() const {
+    return stop_execution_ || absl::Now() >= deadline_;
+  }
 
   // Stops the orchestrator.
   // This method is async-signal-safe.
   void Stop() { stop_execution_ = true; }
 
-  // Runs the orchestrator event loop.
+  // Runs the orchestrator event loop until execution should stop.
   // NOTE: This method is not reentrant. Must be called by the main thread.
   void EventLoop();
 
-  // Processes the event queue on the calling thread.
-  // This method needs to be called to process any late-arriving events after
-  // all worker thread have been joined.
+  // Runs the orchestrator event loop until `until` or execution should stop,
+  // whichever comes first. If `until` has already passed while ShouldStop() is
+  // false, drains any already-queued results once before returning.
+  // NOTE: This method is not reentrant. Must be called by the main thread.
+  void EventLoopUntil(absl::Time until);
+
+  // Processes the event queue on the calling thread without holding the mutex
+  // while invoking `result_cb`. This method needs to be called to process any
+  // late-arriving events after all worker threads have been joined.
+  // NOTE: Queue removal is mutex-protected and unlocked before calling
+  // `result_cb`, so this method is reentrant (and thread-safe) as long as
+  // `result_cb` itself is. When `result_cb` is not, call only from the main
+  // thread.
   void ProcessResultQueue();
 
   absl::Time deadline() const { return deadline_; }
 
  private:
+  friend class ExecutionContextTestPeer;
+
+  // Default maximum wait interval in EventLoop() / EventLoopUntil() when
+  // polling for async-signal-safe Stop() calls on an idle queue.
+  static constexpr absl::Duration kDefaultEventLoopPollInterval =
+      absl::Seconds(10);
+
+  // Test-only constructor allowing tests to override `poll_interval` (must be
+  // > 0; may be infinite, which disables periodic polling for Stop()).
+  ExecutionContext(absl::Time deadline, int num_threads,
+                   const ResultCallback& result_cb,
+                   absl::Duration poll_interval)
+      : deadline_(deadline),
+        num_threads_(num_threads),
+        result_cb_(result_cb),
+        poll_interval_(poll_interval),
+        mu_(),
+        stop_execution_(false),
+        invocation_results_() {
+    invocation_results_.reserve(num_threads);
+  }
+
   void ProcessResultQueueImpl(const std::vector<RunResultT>& results);
+
+  // Clears `*results`, ensures it has capacity for `num_threads_` elements,
+  // and swaps it with `invocation_results_` so the queue remains reserved.
+  void SwapResultQueue(std::vector<RunResultT>* results)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    results->clear();
+    if (num_threads_ > 0) {
+      results->reserve(num_threads_);
+    }
+    invocation_results_.swap(*results);
+  }
 
   // EventLoop() helper. Returns true iif the EventLoop() should wake up.
   bool ShouldWakeUp() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
@@ -101,6 +140,7 @@ class ExecutionContext {
   const absl::Time deadline_;
   const int num_threads_;
   ResultCallback result_cb_;
+  const absl::Duration poll_interval_;
 
   // Mutex guarding all mutable state of this class.
   mutable absl::Mutex mu_;

@@ -14,11 +14,13 @@
 
 #include "./orchestrator/execution_context.h"
 
+#include <algorithm>
 #include <vector>
 
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "./runner/driver/runner_driver.h"
 #include "./util/checks.h"
@@ -64,31 +66,57 @@ bool ExecutionContext<RunResultT>::OfferRunResult(
 // NOTE: This method is not reentrant. Must be called by the main thread.
 template <typename RunResultT>
 void ExecutionContext<RunResultT>::EventLoop() {
-  constexpr absl::Duration kTimeout = absl::Seconds(10);
+  EventLoopUntil(deadline_);
+}
+
+template <typename RunResultT>
+void ExecutionContext<RunResultT>::EventLoopUntil(absl::Time until) {
+  CHECK_GT(poll_interval_, absl::ZeroDuration());
+  const absl::Time stop_time = std::min(until, deadline_);
+  std::vector<RunResultT> current_results;
   while (!ShouldStop()) {
-    std::vector<RunResultT> current_results;
-    current_results.reserve(num_threads_);
+    const absl::Time now = absl::Now();
+    if (now >= stop_time) {
+      // Drain any already-queued results even when the slot is overdue.
+      ProcessResultQueue();
+      break;
+    }
     {
-      bool timed_out = mu_.LockWhenWithTimeout(
-          absl::Condition(this, &ExecutionContext::ShouldWakeUp), kTimeout);
+      const absl::Time wake_deadline =
+          std::min(now + poll_interval_, stop_time);
+      bool condition_met = mu_.LockWhenWithDeadline(
+          absl::Condition(this, &ExecutionContext::ShouldWakeUp),
+          wake_deadline);
       VLOG_INFO(2, "Result processor woke up, queue size = ",
-                invocation_results_.size(), " due to timeout? = ", timed_out);
-      invocation_results_.swap(current_results);
+                invocation_results_.size(),
+                " due to timeout? = ", !condition_met);
+      if (!invocation_results_.empty()) {
+        SwapResultQueue(&current_results);
+      }
       mu_.unlock();  // NOLINT: deprecated-declarations
     }
 
-    ProcessResultQueueImpl(current_results);
+    if (!current_results.empty()) {
+      ProcessResultQueueImpl(current_results);
+      current_results.clear();
+    }
   }
 }
 
 // Processes the event queue on the calling thread.
 // This method needs to be called to process any late-arriving events after
-// all worker thread have been joined.
+// all worker threads have been joined.
 template <typename RunResultT>
 void ExecutionContext<RunResultT>::ProcessResultQueue() {
-  absl::MutexLock l(mu_);  // NOLINT: deprecated-declarations
-  ProcessResultQueueImpl(invocation_results_);
-  invocation_results_.clear();
+  std::vector<RunResultT> current_results;
+  {
+    absl::MutexLock l(mu_);  // NOLINT: deprecated-declarations
+    if (invocation_results_.empty()) {
+      return;
+    }
+    SwapResultQueue(&current_results);
+  }
+  ProcessResultQueueImpl(current_results);
 }
 
 template <typename RunResultT>

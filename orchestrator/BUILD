@@ -262,7 +262,6 @@ cc_library(
         "@silifuzz//runner/driver:runner_driver",
         "@silifuzz//util:checks",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/base:log_severity",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/synchronization",
@@ -297,6 +296,7 @@ cc_test(
     deps = [
         ":execution_context",
         "@silifuzz//runner/driver:runner_driver",
+        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@googletest//:gtest_main",
     ],
