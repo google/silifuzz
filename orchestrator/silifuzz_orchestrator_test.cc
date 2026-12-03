@@ -16,11 +16,19 @@
 
 #include <cstdint>
 #include <string>
+#include <thread>  // NOLINT
+#include <utility>
 #include <vector>
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "./orchestrator/corpus_util.h"
+#include "./orchestrator/execution_context.h"
+#include "./runner/driver/runner_driver.h"
+#include "./runner/driver/runner_options.h"
+#include "./util/data_dependency.h"
 
 namespace silifuzz {
 namespace {
@@ -244,6 +252,107 @@ TEST(WorkerThreadDeadline, InwardOrderAndEqualActiveDuration) {
     EXPECT_EQ(t_deadline - t_start, expected_active);
     prev = t_deadline;
   }
+}
+
+class RunnerThreadTest : public ::testing::Test {
+ protected:
+  RunnerThreadTest() {
+    InMemoryShard shard{};
+    shard.name = "dummy_shard";
+    corpora_.shards.push_back(std::move(shard));
+  }
+
+  RunnerThreadArgs MakeArgs(std::string runner,
+                            absl::Time deadline = absl::InfiniteFuture()) {
+    return RunnerThreadArgs{
+        .thread_idx = 0,
+        .runner = std::move(runner),
+        .corpora = &corpora_,
+        .cpus = {0},
+        .deadline = deadline,
+    };
+  }
+
+  CpuExecutionContext MakeContext(int stop_after_results = 0) {
+    return CpuExecutionContext(
+        absl::InfiniteFuture(), 2,
+        [this, stop_after_results](const RunnerDriver::RunResult&) {
+          ++results_processed_;
+          return stop_after_results > 0 &&
+                 results_processed_ >= stop_after_results;
+        });
+  }
+
+  std::string TestRunnerPath() const {
+    return GetDataDependencyFilepath("orchestrator/test_runner");
+  }
+
+  InMemoryCorpora corpora_;
+  int results_processed_ = 0;
+};
+
+// Verifies workers with empty CPUs or expired / sub-millisecond deadlines exit
+// without launching a runner or stopping the shared ExecutionContext.
+TEST_F(RunnerThreadTest, NoLaunchExitDoesNotStopContext) {
+  struct TestCase {
+    const char* name;
+    std::vector<int> cpus;
+    absl::Duration deadline_offset;
+  };
+  const TestCase kCases[] = {
+      {"empty_cpus", {}, absl::InfiniteDuration()},
+      {"expired_deadline", {0}, -absl::Seconds(1)},
+      // Sub-ms positive budget truncates to {0, 0} in setitimer(ITIMER_REAL).
+      {"sub_ms_deadline", {0}, absl::Microseconds(500)},
+  };
+  CpuExecutionContext ctx = MakeContext();
+  for (const TestCase& tc : kCases) {
+    SCOPED_TRACE(tc.name);
+    const absl::Time deadline = tc.deadline_offset == absl::InfiniteDuration()
+                                    ? absl::InfiniteFuture()
+                                    : absl::Now() + tc.deadline_offset;
+    RunnerThreadArgs args = MakeArgs("/nonexistent/runner", deadline);
+    args.cpus = tc.cpus;
+    RunnerThread(&ctx, args);
+    EXPECT_FALSE(ctx.ShouldStop());
+  }
+  ctx.ProcessResultQueue();
+  EXPECT_EQ(results_processed_, 0);
+}
+
+// Verifies sequential mode calls ctx->Stop() once all corpus shards finish.
+TEST_F(RunnerThreadTest, SequentialModeStopsContextAtEndOfStream) {
+  CpuExecutionContext ctx = MakeContext();
+  RunnerThreadArgs args = MakeArgs(TestRunnerPath());
+  args.runner_options.set_sequential_mode(true);
+  RunnerThread(&ctx, args);
+  EXPECT_TRUE(ctx.ShouldStop());
+  ctx.ProcessResultQueue();
+  EXPECT_EQ(results_processed_, 1);
+}
+
+// Verifies an early worker exiting at its staggered ITIMER_REAL deadline leaves
+// ExecutionContext running so workers with later deadlines continue.
+TEST_F(RunnerThreadTest, StaggeredThreadExitLeavesContextRunning) {
+  CpuExecutionContext ctx = MakeContext(/*stop_after_results=*/2);
+
+  RunnerThreadArgs early_args =
+      MakeArgs(TestRunnerPath(), absl::Now() + absl::Seconds(1));
+  early_args.runner_options.set_extra_argv({"sleep100"});
+  RunnerThread(&ctx, early_args);
+  EXPECT_FALSE(ctx.ShouldStop());
+  ctx.ProcessResultQueue();
+  EXPECT_EQ(results_processed_, 1);
+  EXPECT_FALSE(ctx.ShouldStop());
+
+  RunnerThreadArgs later_args = MakeArgs(TestRunnerPath());
+  later_args.thread_idx = 1;
+  std::thread later_thread(RunnerThread, &ctx, later_args);
+  ctx.EventLoop();
+  later_thread.join();
+  ctx.ProcessResultQueue();
+  EXPECT_TRUE(ctx.ShouldStop());
+  EXPECT_GE(results_processed_, 2);
 }
 
 }  // namespace

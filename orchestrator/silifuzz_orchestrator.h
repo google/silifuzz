@@ -48,6 +48,12 @@ struct RunnerThreadArgs {
 
   // Additional parameters passed to each runner binary.
   RunnerOptions runner_options = RunnerOptions::Default();
+
+  // Optional per-thread shutdown deadline. Effective deadline for the thread is
+  // `std::min(deadline, ctx->deadline())`. When set earlier than the execution
+  // context's deadline, the thread stops at this deadline without stopping
+  // other worker threads.
+  absl::Time deadline = absl::InfiniteFuture();
 };
 
 // Helper class to generate the next corpus file name.
@@ -98,7 +104,9 @@ absl::Duration ComputeWorkerThreadStaggerStep(
 absl::Time WorkerThreadDeadline(absl::Time deadline, int num_threads,
                                 int thread_idx, absl::Duration stagger_step);
 
-// Worker thread main function.
+// Worker thread main function. Except at sequential-mode end-of-stream, exiting
+// does not call `ctx->Stop()`, so callers must align `ctx->deadline()` with the
+// latest worker deadline (or stop `ctx` externally).
 void RunnerThread(CpuExecutionContext* ctx, const RunnerThreadArgs& args);
 
 }  // namespace silifuzz

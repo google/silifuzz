@@ -113,6 +113,7 @@ absl::Time WorkerThreadDeadline(absl::Time deadline, int num_threads,
 // loop until it is told to stop.
 void RunnerThread(CpuExecutionContext* ctx, const RunnerThreadArgs& args) {
   VLOG_INFO(0, "T", args.thread_idx, " started");
+  const absl::Time thread_deadline = std::min(args.deadline, ctx->deadline());
   NextCorpusGenerator next_corpus_generator(
       args.corpora->shards.size(), args.runner_options.sequential_mode(),
       args.thread_idx);
@@ -120,8 +121,11 @@ void RunnerThread(CpuExecutionContext* ctx, const RunnerThreadArgs& args) {
   int iteration = 0;
   for (iteration = 0; !ctx->ShouldStop() && !args.cpus.empty(); iteration++) {
     absl::Time start_time = absl::Now();
-    absl::Duration time_budget = ctx->deadline() - start_time;
-    if (time_budget <= absl::ZeroDuration()) {
+    absl::Duration time_budget = thread_deadline - start_time;
+    // Sub-microsecond values round down to {0, 0} in setitimer(ITIMER_REAL),
+    // which disables the timer on Linux. Stop launching new runners once less
+    // than 1ms remains in this thread's budget.
+    if (time_budget < absl::Milliseconds(1)) {
       break;
     }
     RunnerOptions runner_options = args.runner_options;
@@ -135,6 +139,10 @@ void RunnerThread(CpuExecutionContext* ctx, const RunnerThreadArgs& args) {
     if (shard_idx == NextCorpusGenerator::kEndOfStream) {
       VLOG_INFO(0, "T", args.thread_idx,
                 " Reached end of stream in sequential mode");
+      // Stop the shared ExecutionContext (all threads and EventLoop()), not
+      // just this worker. Per-thread deadline exits intentionally omit Stop()
+      // so other workers continue until their own deadlines.
+      ctx->Stop();
       break;
     }
 
@@ -166,7 +174,6 @@ void RunnerThread(CpuExecutionContext* ctx, const RunnerThreadArgs& args) {
     }
   }
 
-  ctx->Stop();
   VLOG_INFO(0, "T", args.thread_idx, " stopped after ", iteration,
             " iterations");
 }
