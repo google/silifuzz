@@ -30,6 +30,7 @@ nosan_filegroup(
 py_library(
     name = "file_util",
     srcs = ["file_util.py"],
+    type_checking = True,
 )
 
 py_library(
@@ -40,6 +41,7 @@ py_library(
         "@silifuzz//tools:silifuzz_platform_id",
         "@silifuzz//tools:snap_tool",
     ],
+    type_checking = True,
     deps = [
         ":file_util",
         ":insn_lib",
@@ -54,6 +56,7 @@ py_library(
 py_test(
     name = "engine_test",
     srcs = ["engine_test.py"],
+    type_checking = True,
     deps = [
         ":engine_lib",
         ":file_util",
@@ -69,6 +72,7 @@ py_test(
 py_library(
     name = "insn_lib",
     srcs = ["insn.py"],
+    type_checking = True,
     deps = [
         "@silifuzz//proto:snapshot_py_proto",
     ],
@@ -77,6 +81,7 @@ py_library(
 py_test(
     name = "insn_test",
     srcs = ["insn_test.py"],
+    type_checking = True,
     deps = [
         ":insn_lib",
         "@abseil-py//absl/testing:absltest",
@@ -98,6 +103,7 @@ py_proto_library(
 py_library(
     name = "passes_lib",
     srcs = ["passes.py"],
+    type_checking = True,
     deps = [
         ":engine_lib",
         ":insn_lib",
@@ -110,6 +116,7 @@ py_library(
 py_test(
     name = "passes_test",
     srcs = ["passes_test.py"],
+    type_checking = True,
     deps = [
         ":engine_lib",
         ":insn_lib",
@@ -125,6 +132,7 @@ py_test(
 py_library(
     name = "minimizer_lib",
     srcs = ["minimizer.py"],
+    type_checking = True,
     deps = [
         ":engine_lib",
         ":file_util",
@@ -140,12 +148,14 @@ py_library(
 py_binary(
     name = "minimizer",
     srcs = ["minimizer.py"],
+    type_checking = True,
     deps = [":minimizer_lib"],
 )
 
 py_test(
     name = "minimizer_test",
     srcs = ["minimizer_test.py"],
+    type_checking = True,
     deps = [
         ":engine_lib",
         ":file_util",
