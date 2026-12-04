@@ -593,6 +593,98 @@ class OrchestratorTest(parameterized.TestCase):
         continue
     self.assertEqual(total_cpus, scheduled_cpus)
 
+  def test_staggered_shutdown(self):
+    err_log, returncode, _ = self.run_orchestrator(
+        ['sleep100'],
+        duration_sec=10,
+        max_cpus=3,
+        extra_args=[
+            '--worker_thread_delay=300ms',
+            '--max_stagger_window=1s',
+        ],
+    )
+    self.assertEqual(returncode, 0)
+    self.assertStrSeqContainsAll(
+        err_log,
+        [
+            r'Staggering 3 worker threads by 300ms \(window: 600ms\)',
+            'T0 started',
+            'T1 started',
+            'T2 started',
+            'T0.*Runner killed by signal 14',
+            'T1.*Runner killed by signal 14',
+            'T2.*Runner killed by signal 14',
+            'T0 stopped',
+            'T1 stopped',
+            'T2 stopped',
+        ],
+    )
+    # Inward-staggered deadlines stop T0 (deadline - 600ms) before T2
+    # (deadline).
+    t0_stopped = next(
+        i for i, line in enumerate(err_log) if 'T0 stopped' in line
+    )
+    t2_stopped = next(
+        i for i, line in enumerate(err_log) if 'T2 stopped' in line
+    )
+    self.assertLess(t0_stopped, t2_stopped)
+
+  def test_staggered_shutdown_capped_window(self):
+    # Fast short_output completions during the 400ms startup window exceed the
+    # 3-slot queue capacity unless EventLoopUntil() drains continuously.
+    err_log, returncode, _ = self.run_orchestrator(
+        ['short_output'],
+        duration_sec=6,
+        max_cpus=3,
+        extra_args=[
+            '--worker_thread_delay=1s',
+            '--max_stagger_window=400ms',
+        ],
+    )
+    self.assertEqual(returncode, 0)
+    self.assertStrSeqContainsAll(
+        err_log,
+        [
+            r'Staggering 3 worker threads by 200ms \(window: 400ms\)',
+            'T0.*exit_status: ok',
+            'T1.*exit_status: ok',
+            'T2.*exit_status: ok',
+            'T0 stopped',
+            'T1 stopped',
+            'T2 stopped',
+        ],
+    )
+    self.assertNotIn(
+        'Result processing queue is stuck',
+        '\n'.join(err_log),
+    )
+
+  def test_staggered_startup_fail_fast(self):
+    # EventLoopUntil() must drain T0's immediate failure during the 5s startup
+    # stagger slot so --fail_after_n_errors stops before T1 or T2 launch.
+    err_log, returncode, _ = self.run_orchestrator(
+        ['snap_fail'],
+        duration_sec=120,
+        max_cpus=3,
+        extra_args=[
+            '--worker_thread_delay=5s',
+            '--max_stagger_window=20s',
+            '--fail_after_n_errors=1',
+        ],
+    )
+    self.assertEqual(returncode, 1)
+    self.assertStrSeqContainsAll(
+        err_log,
+        [
+            r'Staggering 3 worker threads by 5s \(window: 10s\)',
+            'T0 started',
+            'T0 stopped',
+        ],
+    )
+    joined_log = '\n'.join(err_log)
+    self.assertNotIn('T1 started', joined_log)
+    self.assertNotIn('T2 started', joined_log)
+
 
 if __name__ == '__main__':
   absltest.main()

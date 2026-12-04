@@ -91,7 +91,15 @@ ABSL_FLAG(size_t, max_cpus, 0,
 ABSL_FLAG(absl::Duration, per_runner_cpu_time_budget, absl::Seconds(10),
           "Per-runner cpu time budget");
 ABSL_FLAG(absl::Duration, worker_thread_delay, absl::ZeroDuration(),
-          "Delay between starting consecutive worker threads.");
+          "Maximum delay between consecutive worker thread starts and shutdown "
+          "deadlines. The actual delay may be scaled down so the total stagger "
+          "window stays within --max_stagger_window and at most 10% of the "
+          "remaining run duration.");
+ABSL_FLAG(absl::Duration, max_stagger_window, absl::Seconds(30),
+          "Maximum total window across which worker thread starts and "
+          "shutdown deadlines are staggered. Non-positive values disable "
+          "staggering; 'inf' disables this fixed cap (still capped at 10% of "
+          "finite remaining run duration).");
 ABSL_FLAG(std::string, runner, "",
           "A reading runner binary. The orchestrator executes this with one of "
           "the corpora randomly.  This must not be empty.");
@@ -286,16 +294,42 @@ int OrchestratorMain(const OrchestratorResources& resources,
       deadline, num_threads,
       absl::bind_front(&ResultCollector::operator(), &result_collector));
 
-  absl::Duration staggering_delay = absl::GetFlag(FLAGS_worker_thread_delay);
+  const absl::Time spawn_start_time = absl::Now();
+  const absl::Duration remaining_duration = deadline == absl::InfiniteFuture()
+                                                ? absl::InfiniteDuration()
+                                                : deadline - spawn_start_time;
+  const int num_worker_threads = static_cast<int>(thread_args.size());
+  const absl::Duration stagger_step = ComputeWorkerThreadStaggerStep(
+      num_worker_threads, absl::GetFlag(FLAGS_worker_thread_delay),
+      absl::GetFlag(FLAGS_max_stagger_window), remaining_duration);
+  if (stagger_step > absl::ZeroDuration()) {
+    LOG_INFO("Staggering ", num_worker_threads, " worker threads by ",
+             absl::FormatDuration(stagger_step), " (window: ",
+             absl::FormatDuration(
+                 stagger_step * (static_cast<int64_t>(num_worker_threads) - 1)),
+             ")");
+  }
+  for (int i = 0; i < num_worker_threads; ++i) {
+    thread_args[i].deadline =
+        WorkerThreadDeadline(deadline, num_worker_threads, i, stagger_step);
+  }
+
   // Create worker threads.
   std::vector<std::thread> threads;
-  threads.reserve(num_threads);
-  for (const RunnerThreadArgs& args : thread_args) {
+  threads.reserve(num_worker_threads);
+  for (int i = 0; i < num_worker_threads; ++i) {
+    if (i > 0 && stagger_step > absl::ZeroDuration()) {
+      const absl::Time target_start =
+          spawn_start_time + stagger_step * static_cast<int64_t>(i);
+      // Drain incoming results while waiting for the next launch slot so early
+      // completions cannot fill the queue and fail_after_n_errors reacts
+      // immediately.
+      ctx->EventLoopUntil(target_start);
+    }
     if (ctx->ShouldStop()) {
       break;
     }
-    threads.emplace_back(RunnerThread, ctx, args);
-    absl::SleepFor(staggering_delay);
+    threads.emplace_back(RunnerThread, ctx, std::move(thread_args[i]));
   }
 
   ctx->EventLoop();
