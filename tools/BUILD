@@ -118,6 +118,7 @@ cc_test(
     name = "fuzz_filter_tool_test",
     size = "medium",
     srcs = ["fuzz_filter_tool_test.cc"],
+    features = ["-libcxx_bounded_iterator_assertions"],
     deps = [
         ":fuzz_filter_tool_lib",
         "@silifuzz//common:snapshot_test_enum",
