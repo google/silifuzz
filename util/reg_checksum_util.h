@@ -31,6 +31,28 @@
 
 namespace silifuzz {
 
+// Serializes `register_checksum` unconditionally into a byte string (even when
+// `register_groups` is empty), or returns InternalError on failure. Callers
+// representing an absent checksum as an empty string (such as
+// `Snapshot::EndState::register_checksum()`) should check
+// `register_checksum.register_groups.Empty()` before calling this function.
+template <typename Arch>
+absl::StatusOr<std::string> SerializeRegisterChecksum(
+    const RegisterChecksum<Arch>& register_checksum) {
+  const ssize_t serialized_size = SerializedSize<Arch>();
+  if (serialized_size <= 0) {
+    return absl::InternalError("Invalid serialized register checksum size");
+  }
+  std::string serialized(static_cast<size_t>(serialized_size), '\0');
+  const ssize_t bytes_written = Serialize<Arch>(
+      register_checksum, reinterpret_cast<uint8_t*>(serialized.data()),
+      serialized.size());
+  if (bytes_written != serialized_size) {
+    return absl::InternalError("Failed to serialize register checksum");
+  }
+  return serialized;
+}
+
 // Deserializes 'data' into a RegisterChecksum<Arch> struct. Returns a struct or
 // an error status.  If 'data' is empty, returns a checksum with an empty
 // register group set and a checksum value of 0.

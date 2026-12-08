@@ -121,9 +121,37 @@ cc_library(
         "@silifuzz//common:memory_perms",
         "@silifuzz//common:snapshot",
         "@silifuzz//common:snapshot_util",
+        "@silifuzz//util:arch",
         "@silifuzz//util:checks",
         "@silifuzz//util:platform",
+        "@silifuzz//util:reg_checksum_util",
         "@abseil-cpp//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "snap_util_test",
+    size = "small",
+    srcs = ["snap_util_test.cc"],
+    deps = [
+        ":snap",
+        ":snap_relocator",
+        ":snap_util",
+        "@silifuzz//common:snapshot",
+        "@silifuzz//common:snapshot_test_enum",
+        "@silifuzz//common:snapshot_test_util",
+        "@silifuzz//snap/gen:relocatable_snap_generator",
+        "@silifuzz//snap/gen:snap_generator",
+        "@silifuzz//snap/testing:snap_test_snapshots",
+        "@silifuzz//util:arch",
+        "@silifuzz//util:checks",
+        "@silifuzz//util:misc_util",
+        "@silifuzz//util:mmapped_memory_ptr",
+        "@silifuzz//util:reg_checksum",
+        "@silifuzz//util:reg_checksum_util",
+        "@silifuzz//util:reg_group_set",
+        "@silifuzz//util/testing:status_macros",
+        "@googletest//:gtest_main",
     ],
 )
 

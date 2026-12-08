@@ -20,8 +20,10 @@
 #include "./common/snapshot.h"
 #include "./common/snapshot_util.h"
 #include "./snap/snap.h"
+#include "./util/arch.h"
 #include "./util/checks.h"
 #include "./util/platform.h"
+#include "./util/reg_checksum_util.h"
 
 namespace silifuzz {
 
@@ -72,6 +74,12 @@ absl::StatusOr<Snapshot> SnapToSnapshot(const Snap<Arch>& snap,
     Snapshot::MemoryBytes mb = {snap_mb.start_address, data};
     RETURN_IF_NOT_OK(es.can_add_memory_bytes(mb));
     es.add_memory_bytes(mb);
+  }
+  if (!snap.end_state_register_checksum.register_groups.Empty()) {
+    ASSIGN_OR_RETURN_IF_NOT_OK(
+        Snapshot::ByteData serialized_checksum,
+        SerializeRegisterChecksum(snap.end_state_register_checksum));
+    es.set_register_checksum(serialized_checksum);
   }
 
   es.add_platform(platform);

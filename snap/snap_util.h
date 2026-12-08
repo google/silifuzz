@@ -27,7 +27,8 @@
 namespace silifuzz {
 
 // Converts Snap into Snapshot with `platform` representing the platform for the
-// only expected end state in `snap`.
+// only expected end state in `snap`. Preserves `end_state_register_checksum` on
+// the expected end state when its `register_groups` set is non-empty.
 // TODO(ksteuck): [impl] There should be metadata in the corpus file or the Snap
 // to describe the target platform.
 template <typename Arch>
