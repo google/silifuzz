@@ -39,7 +39,7 @@ void ConvertGRegsFromLibC(const ucontext_t& libc_ucontext,
                     std::extent_v<decltype(mcontext.regs)>,
                 "Register array sizes do not match.");
 
-  for (int i = 0; i < ABSL_ARRAYSIZE(gregs->x); ++i) {
+  for (int i = 0; i < std::extent_v<decltype(gregs->x)>; ++i) {
     gregs->x[i] = mcontext.regs[i];
   }
   gregs->sp = mcontext.sp;
@@ -114,7 +114,7 @@ void ConvertFPRegsFromLibC(const ucontext_t& libc_ucontext,
       "Register array sizes do not match.");
 
   // Copy the data over.
-  for (int i = 0; i < ABSL_ARRAYSIZE(fpregs->v); ++i) {
+  for (int i = 0; i < std::extent_v<decltype(fpregs->v)>; ++i) {
     fpregs->v[i] = fpc->vregs[i];
   }
   fpregs->fpsr = fpc->fpsr;
