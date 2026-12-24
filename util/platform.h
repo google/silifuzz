@@ -76,12 +76,14 @@ enum class PlatformId {
   kArmNeoverseN3 = 45,
   kArmNeoverseN2 = 46,
   kAmdVenice = 47,
-  kReserved48 = 48,
+  kArmNeoverseN4 = 48,
   kIntelDiamondRapids = 49,
+  kNvidiaVera = 50,
+  kReserved51 = 51,
   // The values below are meta-values that don't have proto::PlatformId
   // representation. Never persisted and can be renumbered as needed.
-  kAny = 50,          // any platform for platform selectors
-  kNonExistent = 51,  // for tests only
+  kAny = 52,          // any platform for platform selectors
+  kNonExistent = 53,  // for tests only
 };
 
 // Max valid value of PlatformId, min being kUndefined.
@@ -138,8 +140,10 @@ inline constexpr const char* EnumNameMap<PlatformId>[ToInt(kMaxPlatformId) +
     "arm-neoverse-n3",
     "arm-neoverse-n2",
     "amd-venice",
-    "reserved-48",
+    "arm-neoverse-n4",
     "intel-diamondrapids",
+    "nvidia-vera",
+    "reserved-51",
     "ANY-PLATFORM",
     "NON-EXISTENT-PLATFORM",
 };

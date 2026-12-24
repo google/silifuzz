@@ -169,6 +169,8 @@ const absl::flat_hash_map<PlatformId, ArmMainId> kArmPlatformToCpuId = {
     {PlatformId::kArmNeoverseV2, {0x41, 0xd4f, PlatformId::kArmNeoverseV2}},
     {PlatformId::kArmNeoverseN2, {0x41, 0xd49, PlatformId::kArmNeoverseN2}},
     {PlatformId::kArmNeoverseN3, {0x41, 0xd8e, PlatformId::kArmNeoverseN3}},
+    {PlatformId::kArmNeoverseN4, {0x41, 0xd94, PlatformId::kArmNeoverseN4}},
+    {PlatformId::kNvidiaVera, {0x4e, 0x010, PlatformId::kNvidiaVera}},
     {PlatformId::kAmpereOne, {0xc0, 0xac3, PlatformId::kAmpereOne}},
 };
 
@@ -181,6 +183,8 @@ TEST(PlatformUtilsAarch, ArmPlatformIdFromMainId) {
         << EnumStr(actual_mapped_platform) << " instead of "
         << EnumStr(main_id.mapped_platform);
   }
+  EXPECT_EQ(internal::ArmPlatformIdFromMainId(0x4e, 0x000),
+            PlatformId::kUndefined);
 }
 
 TEST(PlatformUtilsAarch, AllAArch64PlatformsAreMapped) {

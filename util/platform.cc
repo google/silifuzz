@@ -58,6 +58,8 @@ ArchitectureId PlatformArchitecture(PlatformId platform) {
     case PlatformId::kAmpereOne:
     case PlatformId::kArmNeoverseV2:
     case PlatformId::kArmNeoverseN3:
+    case PlatformId::kArmNeoverseN4:
+    case PlatformId::kNvidiaVera:
       return ArchitectureId::kAArch64;
     case PlatformId::kUndefined:
     case PlatformId::kAny:
@@ -156,10 +158,19 @@ PlatformId ArmPlatformIdFromMainId(uint32_t implementer, uint32_t part_number) {
         return PlatformId::kArmNeoverseV2;
       case 0xd8e:
         return PlatformId::kArmNeoverseN3;
+      case 0xd94:
+        return PlatformId::kArmNeoverseN4;
       default:
         LOG_ERROR("Unknown ARM part number: ", HexStr(part_number));
         return PlatformId::kUndefined;
     }
+  } else if (implementer == 0x4e) {
+    // NVIDIA
+    if (part_number == 0x010) {
+      return PlatformId::kNvidiaVera;
+    }
+    LOG_ERROR("Unknown NVIDIA part number: ", HexStr(part_number));
+    return PlatformId::kUndefined;
   } else if (implementer == 0xc0) {
     // Ampere Computing
     if (part_number == 0xac3) {
